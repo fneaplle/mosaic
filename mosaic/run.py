@@ -18,6 +18,7 @@ def make_parser():
     parser.add_argument("--infer_shape", "-i", default=[640, 640], help="input video shape [width, height]")
     parser.add_argument("--onnx_path", "-c", type=str, default="mosaic/weights/yolox.onnx", help="onnx file path")
     parser.add_argument("--buf_size", "-b", type=int, default=500, help="queue buffer size")
+    parser.add_argument("--output_size", "-o", default=[600, 600], help="output video frame size")
 
     parser.add_argument("--track_thresh", type=float, default=0.5, help="tracking confidence threshold")
     parser.add_argument("--track_buffer", type=int, default=30, help="the frames for keep lost tracks")
@@ -38,7 +39,7 @@ class UrlSrcBin:
         '''
         cap = cv2.VideoCapture(path)
         assert cap.isOpened(), f"{path} stream is not opened"
-
+        logging.info(f"[UrlSrcBin] {path} is open")
         while True:
             success, frame = cap.read()
             time.sleep(0.03)
@@ -47,12 +48,10 @@ class UrlSrcBin:
                 rst = (True, frame)
                 queue.put(rst)
             else:
-                logging.info("[UrlSrcBin] reaching out EOS")
+                logging.info("[UrlSrcBin] EOS")
                 rst = (False, None)
                 queue.put(rst)
                 break
-
-        logging.info("[UrlSrcBin] ended")
 
 class MosaicOSD:
     @staticmethod
@@ -75,12 +74,13 @@ class MosaicOSD:
                 img[y1:y2,x1:x2,...] = cropped_image
             src_queue.put((True, img))
         
-        logging.info("[MosaicOSD] ended")
+        logging.info("[MosaicOSD] EOS")
 
 class Infer:
     def __init__(self, infer_shape, path):
         self.ort_sess = ort.InferenceSession(path)
         self.infer_shape = infer_shape
+        logging.info(f"[Infer] onnxruntime init")
 
     def inference(self, img):
         padded_img, ratio = self.preproc(img, self.infer_shape)
@@ -112,10 +112,10 @@ class Infer:
         padded_img = np.ascontiguousarray(padded_img, dtype=np.float32)
         return padded_img, r
 
-
 def main(args):
     infer = Infer(args.infer_shape, args.onnx_path)
     tracker = BYTETracker(args, frame_rate=30)
+    writer = cv2.VideoWriter('output.mp4', cv2.VideoWriter_fourcc(*'mp4v'), 30, args.output_size)
 
     frame_src_buffer = Queue()
     osd_sink_buffer = Queue()
@@ -131,7 +131,7 @@ def main(args):
 
         if qsize>args.buf_size:
             logging.warning("buffer is dropped (infer latency is too high)")
-            for _ in range(2):
+            for _ in range(3):
                 frame_buffer_flag, _ = frame_src_buffer.get()
                 if not frame_buffer_flag:
                     osd_sink_buffer.put((False, None, None))
@@ -153,8 +153,14 @@ def main(args):
         flag, frame = osd_src_buffer.get()
         if flag:
             frame = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
-            cv2.imshow('Mosaic', frame)
-        if cv2.waitKey(1) == ord('q') or not flag:
+            frame = cv2.resize(frame, args.output_size)
+            if args.save_result:
+                writer.write(frame)
+            else:
+                cv2.imshow('Mosaic', frame)
+                if cv2.waitKey(1) == ord('q'):
+                    break
+        else:
             break
 
 if __name__=="__main__":
