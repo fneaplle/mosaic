@@ -1,0 +1,6 @@
+# TODO version fix
+onnxruntim
+cython_bbox
+lap
+numpy
+opencv_python

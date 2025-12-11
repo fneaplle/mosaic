@@ -11,7 +11,7 @@ import logging
 sys.path.insert(0, '/root/ByteTrack')
 
 from .kalman_filter import KalmanFilter
-import matching
+from tracker import matching
 from .basetrack import BaseTrack, TrackState
 
 class STrack(BaseTrack):
